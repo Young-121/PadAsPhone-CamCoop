@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    package="com.camcoop.padphone"
+    android:versionCode="1"
+    android:versionName="1.0">
+
+    <uses-sdk android:minSdkVersion="29" android:targetSdkVersion="36" />
+
+    <application android:label="Pad as Phone (CamCoop)" android:hasCode="true">
+
+        <!-- LSPosed / Xposed 模块声明 -->
+        <meta-data android:name="xposedmodule" android:value="true" />
+        <meta-data android:name="xposeddescription"
+            android:value="让小米平板在连续互联(设备身份)中自报为手机，从而让电脑端启用摄像头协同" />
+        <meta-data android:name="xposedminversion" android:value="93" />
+        <!-- LSPosed 预选作用域 -->
+        <meta-data android:name="xposedscope" android:resource="@array/xposed_scope" />
+    </application>
+</manifest>
