@@ -1,0 +1,9 @@
+# 本机取证 / 运行缓存（不提交）
+/inbox/
+/backup/
+/collect/
+/.build/
+/tools/.build/
+/tools/out/
+__pycache__/
+*.pyc
