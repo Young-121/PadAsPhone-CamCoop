@@ -1,0 +1,94 @@
+把小米平板 6 Pro 变成电脑外接摄像头（小米电脑管家「摄像头协同」）
+
+先说结论：小米电脑管家的摄像头协同只认手机。
+我抓了电脑端日志，平板其实已经正常把前后摄像头作为分布式硬件上报了，但电脑端看到 device_type: 2（PAD）后，直接打了一句 [Hardware]Not phone, ignore —— 然后就没有然后了，虚拟摄像头永远不会创建。
+
+所以写了一个 LSPosed 模块，把平板在小米互联里的本机设备类型从 PAD(2) 改成 PHONE(1)。
+现在电脑上多了两个虚拟摄像头：
+
+- Xiaomi Pad 6 Pro（前置）
+- Xiaomi Pad 6 Pro（后置）
+
+Windows 相机、设置里的相机预览、腾讯会议都能选到，1920×1080@30，实测体感几乎无延迟。电脑端不用改任何文件。
+
+■ 实测环境
+
+- 平板：Xiaomi Pad 6 Pro（liuqin / 23046RP50C），HyperOS 3.0（Android 16）
+- Root：SukiSU + LSPosed 2.2.2
+- 电脑：Windows + 小米电脑管家 6.0.0.39（我的电脑是华为本，非小米，也能用）
+- 平板和电脑同一 Wi-Fi，已登录同一小米账号并完成互联配对
+
+其它机型 / 版本没测，自测为准；电脑管家升级后也可能失效。
+
+■ 原理（简单版）
+
+平板上报给电脑的「设备类型」来自小米互联 / 分布式硬件（DH）的本机身份信息。电脑端 MiDistributedCamera.dll 只接受 PHONE=1，PAD=2 直接忽略。
+
+模块主要做了三件事：
+
+1. 把本机设备身份里的 device type 置成 PHONE（sDeviceType 静态缓存）；
+2. 给身份层 / DH 数据类的 getDeviceType()、以及 Builder 的 setDeviceType() 都加了 2→1 的兜底改写（防止版本差异）；
+3. 给设备名末尾加一个空格（Xiaomi Pad 6 Pro ）：电脑端在 OnDeviceInfoChanged 里「设备名没变」就直接忽略这次变更，日志原话「Ignore device change, device[Xiaomi Pad 6 Pro] name is same.」。不改名，电脑端会一直用缓存里的旧类型 2。
+
+实际用到的还有两个刷新动作：清掉平板 DH 元数据的版本/hash 缓存让它重新上报；如果电脑端留着旧的会话（比如互传 kMiDrop），摄像头共享会被 Preempt 拒绝而显示灰色 —— 结束一次 MiSmartShareHost 进程就行。
+
+■ 安装步骤
+
+1. 安装 APK（【下载链接】）。装完没有图标，正常。
+2. 打开 LSPosed 管理器 → 模块 → 启用 Pad as Phone (CamCoop)。
+   作用域勾选：
+   - ✅ com.xiaomi.mi_connect_service（小米互联通信服务）
+   - ✅ com.milink.service（小米互联服务）
+3. 重启平板。
+4. 电脑上结束一次 MiSmartShareHost 进程（任务管理器里找，会自动拉起；或者退出重开小米电脑管家）。
+5. 平板亮屏解锁，和电脑同一 Wi-Fi。打开 Windows 相机 / 腾讯会议 / 微信视频，摄像头里选 Xiaomi Pad 6 Pro（前置/后置）。
+   - 第一次连接平板可能弹「允许」提示，点允许；
+   - 刚连上有 1~3 秒黑/灰是正常的。
+
+■ 如果没出现 / 一直灰
+
+- 看电脑端日志 C:\ProgramData\MI\AIoT\Log\MiDistCameraClient.log，搜 OnHardwareOnline：
+  - 还是 device_type: 2 或出现 [Hardware]Not phone, ignore → 平板没把新类型报上来。清掉平板 DH 元数据版本再重启：
+
+  adb shell su -c 'sed -i "/local_hardware_metadata_version/d; /local_hardware_metadata_hash/d" /data/data/com.milink.service/shared_prefs/distributed_hardware_setting.xml'
+  adb shell su -c 'am force-stop com.xiaomi.mi_connect_service; am force-stop com.milink.service'
+
+  然后电脑上再结束一次 MiSmartShareHost。
+- 有摄像头但是灰的：看 C:\ProgramData\MI\AIoT\Log\concurrent_session.txt 里有没有 conflict type kMiDrop / Failed to preempt → 结束 MiSmartShareHost 重来；同时确认平板亮屏、平板自带相机 App 没占用相机、同一 Wi-Fi。
+- 平板端确认模块加载：logcat 里搜 CamCoopPad，应能看到 loaded in com.xiaomi.mi_connect_service、forced sDeviceType = 1。确认 LSPosed 两个作用域都勾了、重启过平板。
+
+■ 常见问题
+
+Q：平板名字后面怎么多了个空格？
+A：故意的，为了让电脑端重新处理设备信息变更（原理第 3 条）。名字显示为 Xiaomi Pad 6 Pro 。
+
+Q：需要什么条件？
+A：平板已 root + LSPosed（或同类 Xposed 框架）；电脑装了小米电脑管家并完成互联配对。没有 root 用不了。
+
+Q：安全吗？改了啥？
+A：模块只有一个源码文件，纯 LSPosed hook，没有联网、没有第三方依赖、没有后门；只改互联身份里的本机设备类型，不改系统属性、不改电脑端任何文件。debug 自签名。
+
+Q：怎么恢复？
+A：LSPosed 里禁用模块并重启平板即可，名字会恢复。电脑端缓存的名字重新发现后会刷新。
+
+Q：耗电 / 发热？
+A：用的时候平板要编码 1080p30 视频流，肯定比待机费电；不用时把电脑端相机关掉就好。
+
+Q：其它机型 / 其它电脑管家版本？
+A：没测过，不保证。原理上是通的，但不同版本类名、DLL 判断都可能变。
+
+Q：怎么提前知道我的平板支不支持摄像头协同？
+A：不用装模块也能测：源码包里有 PC 侧检测脚本 check_camcoop.py（Python 3 + adb）。它会结束一次 MiSmartShareHost 让电脑重新发现平板，再读电脑端日志：如果出现 dh_owner: com.xiaomi.vtcamera 的摄像头硬件通告，就说明平板有这能力；此时 device_type=2 只差装模块改类型，device_type=1 就是已经能用。
+
+Q：日志里有 [Exception] Notify exception, id: 5 或一堆 HOOK FAILED 要紧吗？
+A：不要紧。HOOK FAILED 是 com.milink.service 侧类名混淆，身份在 mi_connect_service 那边生效；实测不影响出图。
+
+■ 文件
+
+- PadAsPhone-CamCoop.apk（12,755 字节）
+- SHA-256：CF1F09DCC9A5E0972B3FFFE56BEFCC51B294B9BDC3991289468C392B2B2D83CB
+- 源码与说明：【源码包/网盘链接】（README + module/Entry.java + 构建脚本 + 排障工具 + check_camcoop.py 检测脚本）
+
+■ 声明
+
+个人折腾产物，与小米官方无关；不提供 root / 刷机教程。改系统服务有风险，电脑管家更新后可能失效，后果自负。
